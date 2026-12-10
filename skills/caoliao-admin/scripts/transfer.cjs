@@ -43,10 +43,16 @@ function transfer(url, method, headers, body, maxBytes, request = https.request)
       res.on('error', () => reject(new Error('transport_failed')));
       res.on('aborted', () => reject(new Error('transport_failed')));
     });
-    const timer = setTimeout(() => { req.destroy(); reject(new Error('transport_timeout')); }, 30000);
+    // 视频最大 1 GiB，按文件流上传：不限总时长，60 秒没有收发才算超时；其余请求仍是 30 秒总时限。
+    const streaming = body && typeof body.pipe === 'function';
+    const timer = streaming ? null : setTimeout(() => { req.destroy(); reject(new Error('transport_timeout')); }, 30000);
+    if (streaming) req.setTimeout(60000, () => { req.destroy(); reject(new Error('transport_timeout')); });
     req.on('close', () => clearTimeout(timer));
     req.on('error', () => { clearTimeout(timer); reject(new Error('transport_failed')); });
-    req.end(body);
+    if (streaming) {
+      body.on('error', () => { req.destroy(); reject(new Error('transport_failed')); });
+      body.pipe(req);
+    } else req.end(body);
   });
 }
 async function pool(items, action, concurrency = 4) {

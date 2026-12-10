@@ -9,7 +9,7 @@
 {"request":{"idempotency_key":"RUN-directory-template","name":"员工档案","project_id":0,"groups":[{"group_id":"employee","name":"基本信息","fields":[{"field_id":"number","name":"工号","type":"text","required":true,"variable":true},{"field_id":"name","name":"姓名","type":"text","required":true,"variable":true},{"field_id":"photo","name":"照片","type":"image","variable":true}]}]}}
 ```
 
-3. 保存返回 template_id、template_version、field_mapping。用 MCP 申请照片上传，本地发送字节，再查到 temporary_available。
+3. 保存返回 template_id、template_version、field_mapping。用 assets_request_upload 的 files 一次申请全部照片，执行返回的上传命令，输出 200 后按文件名取 file_key。
 4. 使用随包 prepare_batch.py 将 number/name/photo 经 field_mapping 批量换成真实字段 ID，并可按前缀生成 name；不要逐条重抄 values。下面展示转换后 qrcodes_prevalidate 的形状（占位符必须替换）：
 
 ```json

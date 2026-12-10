@@ -58,6 +58,15 @@ effective_scopes 反映现行授权规则；capabilities[].available 只检查�
 | `auth_get_context` | `request={}`；或 `request={"operations":["gallery_list"]}` | 当前组织、认证类型、有效 scopes、各工具能力；不返回凭证、不切换组织 |
 | `usage_get` | `request={}` | 当前组织 MCP/API 当日额度：建码、表单和模板、上传的 limit/used/reserved/remaining，读调用是否已降速及频率上限；网页操作不计入。额度不足先等 reserved 操作完成或到 reset_at，不换幂等键重提 |
 
+### 动态入口工具（按需调用扩展能力）
+
+| 工具 | 参数 | 返回与边界 |
+|---|---|---|
+| `caoliao_find_actions` | `keyword` / `category` / `impact` / `limit`（均可选） | 检索未直出的扩展动作（巡检、模板库、标签、模板建改、跳转/聚合/静态码、分区共用/单码模板、额度与记录动态等）；不传参返回分类概览；不含高危删除 |
+| `caoliao_describe_action` | `action` | 返回单个扩展动作的扁平参数说明、所需 scope、调用入口（`caoliao_read` 或 `caoliao_write`）与最小示例 |
+| `caoliao_read` | `action`、`arguments`（可选） | 执行只读扩展动作（`impact=read`），`arguments` 直接传字段对象即可，写动作会被拦截 |
+| `caoliao_write` | `action`、`arguments`（可选） | 执行写入扩展动作（`impact=write`），只读与高危删除动作会被拦截 |
+
 ### 语义分析与记录工具（分析主力）
 
 | 工具 | 何时用 | 关键参数 | 返回要点 / 坑 |

@@ -73,7 +73,7 @@ keyword 是计划有效名称的字面包含匹配，计划名为空才回退表
 {"request":{"project_id":0,"frequency":"month","plan_scope":"running","keyword":"灭火器","page":1,"page_size":50}}
 ```
 
-上述例子仅查询默认分区的月度运行计划。只有实际完成相应分区、频次、状态及分页，才能声称查完该范围；请求失败或未执行的组合不能记为零条。表单反查为空时也应注明实际筛选范围，不能直接断言没有任何关联计划。
+上述例子仅查询 project_id=0（未开分区的组织）的月度运行计划。只有实际完成相应分区、频次、状态及分页，才能声称查完该范围；请求失败或未执行的组合不能记为零条。表单反查为空时也应注明实际筛选范围，不能直接断言没有任何关联计划。
 
 用 cycle_plans_get 查看 name、form_name、form_id、frequency、cycle_task_config 及 current_period/previous_period。后续查询沿用相同 project_id、plan_id、plan_scope；表单字段仍用 form_get。
 

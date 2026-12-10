@@ -38,13 +38,13 @@
 
 ## 上传申请与查询
 
-调用 `assets_request_upload`，size 替换为本地实际字节数，幂等键按本轮文件固定：
+调用 `assets_request_upload`，用 files 一次列出全部文件，size 替换为本地实际字节数，整批共用一个幂等键：
 
 ```json
-{"request":{"file_name":"IT-001.jpg","mime_type":"image/jpeg","size":12345,"idempotency_key":"RUN-photo-IT-001"}}
+{"request":{"idempotency_key":"RUN-photos-1","files":[{"file_name":"IT-001.jpg","mime_type":"image/jpeg","size":12345},{"file_name":"IT-002.png","mime_type":"image/png","size":67890}]}}
 ```
 
-调用 `assets_get_upload`：
+然后执行返回的 `upload.commands.python`（只替换目录），输出 200 后直接建码。只有上传结果不明或建码返回 ASSET_NOT_AVAILABLE 时才调用 `assets_get_upload`：
 
 ```json
 {"request":{"file_key":"free/ACTUAL_FILE_KEY.jpg"}}

@@ -1,4 +1,4 @@
-# 图片与文件上传
+# 图片、文件与视频上传
 
 ## 工具速查
 
@@ -6,62 +6,68 @@
 
 | 工具 | 关键参数 | 返回与注意事项 |
 |---|---|---|
-| `assets_request_upload` | `file_name,mime_type,size,idempotency_key` | `file_key`、状态、有效期、PUT 地址与请求头、`next_action`；申请不代表已上传 |
-| `assets_get_upload` | `file_key` | `uploading/temporary_available/failed/expired`；仅 temporary_available 可引用，返回 `value_for_media_field` |
+| `assets_request_upload` | `files:[{file_name,mime_type,size}],idempotency_key` | 每个文件的 `file_key` 和一条上传命令 `upload.commands`；申请不代表已上传 |
+| `assets_get_upload` | `file_key` | 仅在上传结果不明或建码返回 ASSET_NOT_AVAILABLE 时使用；`uploading/temporary_available/failed/expired` |
 
-## MCP 上传流程
+## 三步完成
 
-上传工具的 description、input/output schema 与 next_action 已包含操作要求。客户端需具备本地文件读取与 HTTP/命令执行能力；远程 MCP 本身不能读取用户电脑上的路径。完整的 request 包裹见 [入参示例](tool-arguments.md)。
+远程 MCP 读不到用户电脑上的文件，所以上传由客户端本地执行一条命令完成。整个过程只有三步，不需要逐个文件查询状态。
 
-1. 本地读取文件名、实际字节数、MIME，调用 assets_request_upload；每个文件保留固定 idempotency_key 和返回 file_key。
-2. state=uploading 时，按 upload.method=PUT 向 upload.url 发送本地文件的原始字节，原样使用全部 upload.headers。Content-Length 必须是文件字节数，Content-Type 与申请一致。不要 multipart、base64 或拼 policy/signature/callback；不要给存储请求加 OAuth/API token。URL 已包含临时凭证，不拆分、解码或重签名。
-3. 优先使用下述随包脚本，程序读取原始 JSON 后直接传递 URL。优先复用已有 Node 或 Python；均不可用时使用客户端 HTTP 能力；不要把带签名 URL 内联进 shell 命令，不手抄、不重新编码或整理查询参数。不得自动跟随重定向。
-4. 无论发送成功、失败还是断线未知，都按 next_action.after_upload 用原 file_key 调 assets_get_upload。HTTP 200 或 bytes_sent_pending_verification 不能代替服务端可用状态。
-5. 仅 temporary_available 时，把 value_for_media_field（如 [{"file_key":"free/实际路径.jpg"}]）放进真实模板图片/文件 field_id。新建独立图片或文件码时，使用 qrcodes_create 的 image/gallery/file 组件（以当前 schema 为准），直接引用 file_key。模板批量建码先预校验再建码；保存时复用原链路转永久，最终永久 key/地址以建码读回为准。
+1. **一次申请**：读取每个文件的文件名、MIME 和实际字节数，调用一次 `assets_request_upload`，用 `files` 列出全部文件（最多 50 个，更多分批），整批共用一个 `idempotency_key`。
 
-申请上传时保留原文件名，包括扩展名；建码引用无需额外填写 name 或 file_name。读回附件时核对文件名与原文件是否一致；用户反馈编辑器或扫码页显示空白/未命名时，保留码链接和文件引用用于排查，不据此自动重传或重复建码。
+   ```json
+   {"request":{"idempotency_key":"RUN-photos-1","files":[{"file_name":"IT-001.jpg","mime_type":"image/jpeg","size":12345},{"file_name":"IT-002.png","mime_type":"image/png","size":67890}]}}
+   ```
 
-## 状态、归属与重试
+   返回 `files`（每个文件的 `file_key`、`state`）和 `upload`（`batch_url`、`commands`）。
 
-- 申请已返回 temporary_available 时，直接引用，不再次传字节。
-- uploading：已发送则按 poll_after_seconds 查询；结果未知先查，不盲目重传或换幂等键。
-- failed：按 error_code 处理；expired：需要新的上传批次。上传凭证期限与临时资源期限不同，查询与预校验均不续期。
-- 同组织、同操作者才可查询和使用；file_key 不是授权凭证，不可引用任意历史 key 或自行拼接 rsrc 永久路径。
-- 客户端没有本地发送能力时如实说明该环节不可执行，保留已完成准备；不能让用户导出 OAuth token 补齐。
+2. **一条命令上传**：文件在同一个目录时，原样执行 `upload.commands.python`，只把 `<文件所在目录>` 换成实际目录。它自己取回整批凭证并上传所有 `state=uploading` 的文件，每行输出一个 `file_key` 和 `200`。
+
+   - 文件分散在不同目录，或没有 Python：按 `upload.commands.curl` 逐个上传，替换本地路径、该文件的 MIME 和 `n`。
+   - 文件较多（十个以上）或需要并发：用随包脚本，见下文。
+
+3. **直接建码**：命令输出 200 就是上传完成，把 `file_key` 直接用于建码或预校验。服务端在建码时校验文件是否到位，不需要先调 `assets_get_upload`。
+
+`state` 已是 `temporary_available` 的文件（同一幂等键重试时会出现）不用再传。带 `error` 的文件单独处理，不影响其他文件。
+
+## 什么时候查询状态
+
+只有这几种情况才调 `assets_get_upload`：
+
+- 上传命令没有输出 200、中途报错或断线，不确定文件是否传上去。
+- 建码或预校验返回 `ASSET_NOT_AVAILABLE`：码没有建成。查询该 `file_key`，仍是 `uploading` 就重新执行上传命令，然后用原幂等键重试建码。
+
+`failed` 按 `error_code` 处理；`expired` 需要重新申请。结果不明时先查原 `file_key`，不换幂等键重新申请。
+
+申请就被拒：
+- 参数报“不支持的文件类型”或“文件名须以…结尾”：按文件真实类型填 `mime_type`，扩展名与之对应，不改用 `application/octet-stream`。
+- 返回 `ASSET_INVALID_REQUEST`：当前连接的服务暂不支持这类文件（例如还没开放视频）。先核对调用的是不是用户指定的那个草料连接，不要改文件名、改类型反复重试；确实不支持就如实告诉用户。
 
 ## 随包上传脚本
 
-使用 [scripts/upload_file.py](../scripts/upload_file.py)，Python 3.10+，仅标准库，无额外依赖。支持 UTF-8/BOM JSON，输入必须是 assets_request_upload 的原始 ticket 或 data 包裹，包含 file_key、state、upload_expires_at 和 upload。它只传文件，不调用 API、不读取 OAuth token、不重试，不转永久。
-
-通过客户端文件工具把工具结果原样保存为当前任务私有临时文件 `upload-ticket.json`，再从 skill 目录执行：
+文件多、分散在多个目录或需要并发时使用。脚本只取凭证和传文件，不调用 MCP、不读取 OAuth token、不重试。
 
 ```text
-python scripts/upload_file.py --file "本地照片路径.jpg" --descriptor "upload-ticket.json"
+python scripts/upload_file.py --batch "<upload.batch_url>" --dir "<文件所在目录>"
+python scripts/upload_file.py --batch "<upload.batch_url>" --dir "<目录>" --map "IT-002.png=D:/其他目录/照片2.png"
+node scripts/upload_file.cjs --batch "<upload.batch_url>" --dir "<文件所在目录>"
 ```
 
-也可由客户端进程 API 直接将 JSON 字节送入 `--descriptor-stdin`。不要用 shell 的 echo 或字符串插值内联凭证；如果客户端支持保存原始工具结果，优先使用，避免模型重新抄写 URL。脚本无法恢复输入前已经被改坏的签名。
+- 按申请时的 `file_name` 在 `--dir` 里找本地文件；不在该目录的文件用 `--map 文件名=本地路径` 指定（仅 Python 版，可重复）。
+- 同时最多 4 个上传，输出一行 JSON：`items` 里每个文件的 `file_name`、`file_key`、`ok`、`state`。`ok=true` 的文件直接用于建码。
+- Python 版需要 3.10+，Node 版需要 18+ 且与 transfer.cjs 同目录；都只用标准库，不用为上传安装另一套运行时。两者都没有时用 `upload.commands.curl`。
 
-脚本核对实际文件大小、签名请求头和到期时间，通过 HTTP 库原样发送 PUT。输出只含 file_key、状态和错误码，不回显签名 URL。`bytes_sent_pending_verification` 仅代表传输成功；`upload_outcome_unknown` 也需先用原 file_key 调 assets_get_upload，不立即申请新凭证或重传。若输入已是 temporary_available，跳过发送。
+## 注意事项
 
-临时 JSON 含短期凭证，不放进仓库、共享文件夹或反馈材料；本次发送结束后删除该临时文件。查询状态所需的 file_key 单独保留。脚本不会删除输入文件，也不会因为失败而重新申请上传。
+- 视频支持 mp4、mov、avi、flv、webm（MIME 分别为 video/mp4、video/quicktime、video/x-msvideo、video/x-flv、video/webm），单个最大 1GB，免费版 500MB 在建码时校验；其他文件最大 20MB。视频较大时用随包脚本或 curl 命令上传（按文件流发送），不用 `upload.commands.python`。
+- 申请时保留原文件名和扩展名；`size` 必须是实际字节数，上传凭证和它绑定，不一致会被存储拒绝。
+- `batch_url` 和取回的地址含短期凭证：不展示给用户、不写进报告或仓库，不手抄签名地址。上传是对存储直接 PUT 文件原始字节，不是 multipart 或 base64，不带 OAuth/API token。
+- `file_key` 只能由同组织、同操作者使用，不是授权凭证；不引用历史 key，也不自行拼接永久路径。临时文件在建码保存时转为永久，最终地址以建码读回为准。
+- 客户端没有本地执行能力时如实说明这一步做不了，保留已完成的准备；不让用户导出 token 或复制凭证。
+- 读回附件时核对文件名与原文件一致；用户反馈扫码页显示空白或未命名时，保留码链接和文件引用用于排查，不据此自动重传或重复建码。
 
-多文件的关联与有限并发见 [本地数据准备](local-preparation.md)。
+## 旧环境
 
-对用户输出来源 item_key、file_key、状态和业务错误即可。更多失败情形见 [错误处理](errors.md)。
+当前连接的 `assets_request_upload` schema 没有 `files` 参数时，说明服务端还是旧版：改为每个文件申请一次（`file_name,mime_type,size,idempotency_key`），执行各自返回的 `upload.commands`，其余步骤不变。
 
-## Node 上传与多文件清单
-
-已有 Node 18+ 时，优先使用 [upload_file.cjs](../scripts/upload_file.cjs)，无需安装依赖或另写上传脚本。与 transfer.cjs 保持同目录。输入 ticket、签名保护及状态查询要求与 Python 版一致。
-
-```text
-node scripts/upload_file.cjs --file "照片.jpg" --descriptor "upload-ticket.json"
-node scripts/upload_file.cjs --manifest "uploads.json"
-```
-
-uploads.json 是数组，路径相对于清单文件所在目录：
-
-```json
-[{"item_key":"IT-001","file":"资料/IT-001.jpg","descriptor":"私有临时目录/IT-001-ticket.json"}]
-```
-
-先逐文件申请并保存原始凭证，再执行清单（最多100项、同时最多4次 PUT）。输出 items 按输入顺序保留 item_key、file_key、传输状态及 elapsed_ms，不包含凭证。逐项用原 file_key 查询可用状态，再映射到业务行；部分失败不能重跑整个清单，不给成功项换键重传。脚本不自动重试、不跟随跳转，不绕过 TLS 校验。
+多文件与照片匹配见 [本地数据准备](local-preparation.md)，失败情形见 [错误处理](errors.md)。对用户只输出来源条目、结果和业务错误，不输出凭证。

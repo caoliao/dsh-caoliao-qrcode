@@ -34,7 +34,7 @@
 | `DELETE_CONFIRMATION_REQUIRED` | 确认令牌缺失、过期或不匹配 | 重新调用预览工具，把结果告诉用户并取得同意后再删除 |
 | `FORM_IN_USE` | 表单还关联着码 | 不能删除。告诉用户先解除关联 |
 | `FORM_NOT_DELETABLE` / `FORM_NOT_EDITABLE` | 这是系统表单，AI 不能删除或修改 | 告诉用户到草料后台处理，不要重试 |
-| `ORG_TEMPLATE_MANAGED` | 内容属于统一管理的组织模板 | 不能修改或删除。告诉用户联系模板管理员 |
+| `ORG_TEMPLATE_MANAGED` | 内容属于统一管理的分区共用模板 | 不能修改或删除。告诉用户联系模板管理员 |
 | `QRCODE_KIND_MISMATCH` | 目标类型不支持这个操作，如母模板、单码模板 | 换对应工具；母模板和静态码不能由 AI 删除 |
 | `insufficient_scope`（HTTP 403） | 这次授权或个人 API Key 的档位不够，如删除需要“完全”档 | 告诉用户重新授权并选择更高的档位，或新建更高档位的个人 API Key |
 | `credential_type_not_allowed`（HTTP 403） | 连接用的是历史组织 API Key，它只能使用存量的读取工具 | 告诉用户改用 OAuth 授权或个人 API Key，不要重试 |
@@ -52,7 +52,21 @@
 | `upstream_unavailable` / `not_configured` | 上游不可用或通道未配置 | 暂时性故障稍后重试一次；配置缺失说明待恢复，不当成空数据 |
 | `form_schema_unavailable` | 表单结构取不到（可能已删除） | 用 id 继续，向用户说明字段名无法还原 |
 | `internal` | 服务端内部错误 | 重试一次；仍失败如实告诉用户，不要伪造数据 |
-| `ORG_TEMPLATE_MANAGED` | 这份模板是开了内容同步的组织模板复制件，只能用它生码，不能改模板 | 告诉用户「这份模板开了内容同步，要修改请联系管理员」；不重试，不换别的工具去改 |
+| `ORG_TEMPLATE_MANAGED` | 这份模板是开了内容同步的分区共用模板复制件，只能用它生码，不能改模板 | 告诉用户「这份模板开了内容同步，要修改请联系管理员」；不重试，不换别的工具去改 |
+| `ORG_TEMPLATE_DISABLED` | 组织没开分区共用模板功能 | 如实告诉用户；不重试 |
+| `ORG_TEMPLATE_NOT_FOUND` | 分区共用模板不存在或已移出 | 用 `org_templates_list` 重新查 |
+| `ORG_TEMPLATE_COPY_NOT_FOUND` | 这份模板不是分区共用模板的复制件，或已删除 | 如实告诉用户；不是复制件就没有「新版」可言 |
+| `SINGLE_TEMPLATE_DISABLED` | 组织没开单码模板功能 | 如实告诉用户；不重试 |
+| `SINGLE_TEMPLATE_NOT_FOUND` | 单码模板不存在、已删，或源模板所在分区看不到 | 用 `single_templates_list` 重新查 |
+| `SINGLE_TEMPLATE_TIME_LIMIT` | 用单码模板建码时这次用时到了，这一项没开始做（确定没建） | 换新幂等键只重提这些项 |
+| `SINGLE_TEMPLATE_RESOURCE_EXPIRED` | 单码模板里的图片、文件或音视频已过期，这次一个码都没建 | 请用户在网页打开这份单码模板，删掉过期素材重新上传；不重试 |
+| `PROJECT_NOT_FOUND` | 目标分区已经不在了 | 用 `qrcodes_list_create_targets` 重新查分区；不猜编号 |
+| `QRCODE_NOT_SAVABLE_*` | 这种码不能存成单码模板（`CHILD` 子码、`MULTI_LINK` 多链接码、`PLACEHOLDER` 预制空码、`DISABLED` 停用的码、`URL_JUMP` 网址跳转码） | 如实告诉用户原因；不换工具绕过 |
+| `ORG_TEMPLATE_DIFF_UNAVAILABLE` | 分区共用模板的版本记录缺失，「改了什么」暂时看不了 | 如实告诉用户，可以照常生码；不重试 |
+| `ROLE_PERMISSION_DENIED` | 当前成员的角色没有这项权限（管理员在角色里限制了） | 告诉用户请管理员开权限；不换工具绕过 |
+| `TOO_FREQUENT` | 同一份分区共用模板正在添加到这个分区 | 稍等几秒用原幂等键重试 |
+| `COPY_FAILED` | 复制出错，可能已经建出来了（添加分区共用模板、存为单码模板，或用单码模板建码的某一项） | 不用原键重试（会回结果未知）。添加分区共用模板先用 `org_templates_list` 带 `project_id` 看 `in_project`；存为单码模板先用 `single_templates_list` 按名称查；用单码模板建码的那一项请用户在网页码列表核对。确认没有再换新幂等键 |
+| `ORG_TEMPLATE_COPY_STATE_UNAVAILABLE` | 分区共用模板已添加成功，只是内容同步、是否最新这些状态没读到（`status=partial_success`） | 直接用返回的编号；要看状态时用 `org_templates_list` 带 `project_id` 查 |
 
 **注意两种失败外壳不一样**：上表这些是**工具级**失败，形如 `{code, message}`。而**参数 schema 级**校验失败（时间缺时区、类型不对等）由 MCP 框架直接返回校验文本，**没有 `code`/`message` 字段**，形如 `2 validation errors for call[query_metrics] time.from Value error, ISO 时间字符串缺时区…`——同样已写明怎么改，照着修参数重试即可。
 
@@ -70,3 +84,35 @@
 projects_list 空列表与 workspaces_list 空列表不是一回事：工作台不等于分区。建码时可调用 qrcodes_list_create_targets，request.kind="projects" 核实可用分区，不把查询通道差异解释成“组织没有分区”。views_list 的上游异常也不等于没有视图，保留错误并报告待恢复。
 
 “不存在或无权访问”刻意不区分其他组织资源是否存在；不要尝试枚举归属。qrcodes_list 的 project_id 筛选和成员权限过滤在候选页内进行，total=null 表示未知，空页仍检查 next_page_token。
+
+## 权限速查
+
+凭证分三档：只读、读写、完全。OAuth 在授权页选择，个人 API Key 在创建时选择，两者规则相同；实际生效的是凭证档位和组织最高权限（后台「API Key 管理 → 组织策略」，由超级管理员设置）中较低的一个。档位不够时告诉用户重新授权或新建更高档位的个人 API Key，不换凭证绕过。
+
+| 档位 | 包含的 scope |
+|---|---|
+| 只读 | qrcodes.read、templates.read、records.read、metrics.read |
+| 读写 | 只读的全部，加 qrcodes.write、templates.write、records.write、assets.write |
+| 完全 | 读写的全部，加 content.edit_all、content.delete |
+
+| 操作 | 所需 scope |
+|---|---|
+| 码、子码、分区、工作台和视图的浏览与读取 | qrcodes.read |
+| 指标目录、指标定义和统计查询 | metrics.read |
+| 模板库分类/列表/详情、建码目标、可用模板及模板 schema 查询、分区共用模板列表与详情、复制件有没有新版、单码模板列表 | templates.read（也接受 templates.write） |
+| 新建表单、新建模板、明确授权的模板和表单修改、把分区共用模板添加到分区、把码存为单码模板 | templates.write |
+| 官方模板准备建码及执行方案 | templates.write + qrcodes.write（两项都需满足） |
+| 普通码、静态码、跳转/聚合码、批量预校验与提交、任务及逐项结果、修改 AI 创建的码和子码、用单码模板建码 | qrcodes.write |
+| 修改人工创建的内容 | 对应写 scope + content.edit_all（授权时选“完全”档才有），且组织的最高权限是“完全” |
+| 删除码、子码、表单 | qrcodes.write 或 templates.write + content.delete（授权时选“完全”档才有），且组织的最高权限是“完全” |
+| 上传申请与状态 | assets.write |
+| 表单列表、表单详情；标签配置与预览 | templates.read |
+| 记录列表、详情与后续动态；周期查询 | records.read |
+| 标签导出任务的创建与查询 | qrcodes.write |
+| 当前组织与能力发现 | 只需有效凭证，不要求业务 scope |
+
+历史组织 API Key 只能使用存量的读取工具，不能新建、修改、删除或导出标签，调用时返回 credential_type_not_allowed；遇到时告诉用户改用 OAuth 授权或个人 API Key。
+
+高级成员可以通过 OAuth 授权，组织允许时也可以创建个人 API Key；表单与记录查询同时受授权 scope 和当前成员的资源/分区权限限制，不代表可访问整个组织。查询流程与不完整结果的处理见[查询与分析](query-and-analysis.md#高级成员的表单与记录查询)。
+
+工具标记为只读不表示无需相应 scope。组织及项目的实际可用范围由服务端检查，查询到对象不代表已获得写权限。

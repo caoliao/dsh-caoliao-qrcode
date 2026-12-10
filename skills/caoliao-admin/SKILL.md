@@ -10,9 +10,9 @@ metadata:
     query Caoliao data and scan metrics; create product pages with text, images and
     links, templates and forms, upload assets, inspect recurring plans and unfinished
     checks, and discover the current organization and capabilities.
-  version: 2026.1119.1
+  version: 2026.1210.0
   author: 草料二维码
-  source_skill_version: 2026.1118.1
+  source_skill_version: 2026.1210.0
 ---
 
 # 草料 MCP
@@ -36,17 +36,40 @@ metadata:
 
 帮助用户把表格、照片和文件整理成草料二维码，搭建填写表单、培训测验与巡检任务，并查询记录、答题成绩、后续动态、完成情况和扫码数据。用户用自然语言描述需求，你负责选择工具、匹配资料和整理结果，无需让用户学习接口参数。
 
-使用用户已连接的草料 MCP，按当前工具 schema 和授权范围执行。首次使用或组织不明确时确认当前组织；已明确的任务和目标不重复询问。
+使用用户已连接的草料 MCP，按当前工具 schema 和授权范围执行。组织由连接凭证决定，不需要为了建码先查询组织；已明确的任务和目标不重复询问。
+
+默认 `/mcp` 连接已做分层瘦身：仅直出高频核心工具与动态入口四件套（`caoliao_find_actions`、`caoliao_describe_action`、`caoliao_read`、`caoliao_write`）。当快速通道或各场景文档提到的扩展工具（跳转码、聚合码、静态码、额度查询 `usage_get`、巡检周期、官方模板库、标签导出、分区共用/单码模板、扩展编辑等）未出现在当前连接的 `tools/list` 时，先用 `caoliao_find_actions` 检索动作，再用 `caoliao_describe_action` 查看扁平参数与所需 scope，最后按 `impact` 调 `caoliao_read` 或 `caoliao_write` 执行（`arguments` 直接传扁平字段对象，不再包一层 `request`）。高危删除工具默认不在动态目录中，需连接显式启用 `delete` 分组。
+
+## 快速通道
+
+下面这些常见任务按表里的步骤直接做：不必再读参考文档，不必先查组织、权限或分区，也不必先向用户提问。
+
+| 用户要什么 | 步骤 |
+|---|---|
+| 把几张图片或几个文件生成二维码 | ① 读取每个文件的字节数 ② `assets_request_upload` 用 `files` 一次申请全部文件 ③ 执行返回的 `upload.commands.python`，只替换目录 ④ 并行调用 `qrcodes_create`，每个文件一个码：图片用 `components:[{"type":"image","file_key":"..."}]`，文件用 `"type":"file"` |
+| 多张图片放进同一个码 | 前三步相同，④ 改为一次 `qrcodes_create`：`components:[{"type":"gallery","items":[{"file_key":"..."}]}]`，最多 10 张 |
+| 扫码打开一个网址 | `qrcodes_create_url_jump`，传 `name` 和 `url` |
+| 一个码放多个链接 | `qrcodes_create_multi_url`，`links` 每项有 `title` 和 `url` |
+| 内容固定的静态码 | `static_qrcodes_create`，`type` 为 text 或 url |
+
+- 默认值：用户没指定分区就不传 project_id，服务端用默认分区（开了分区的组织是初始分区），结果里的 project_id 是实际分区；没指定名称就用文件名（去掉扩展名）或网页标题；多个文件默认每个文件一个码，用户说“放在一个码里”才合并。按默认值直接做，在结果里说明用了哪些默认值。
+- 上传命令输出 200 即可建码，不调用 `assets_get_upload`；只有上传结果不明或建码返回 ASSET_NOT_AVAILABLE 时才查询，见[文件上传](references/files.md)。
+- 默认瘦身连接下，表中 `qrcodes_create_url_jump`、`qrcodes_create_multi_url`、`static_qrcodes_create` 如未在当前工具列表中直出，经 `caoliao_describe_action` + `caoliao_write` 执行同名动作（`arguments` 直接传扁平字段对象）。
+- 所有工具入参都包在 `{"request":{...}}` 里，每次写入带一个 `idempotency_key`。
+- 交付：一张表列出名称和可打开的链接即可。不下载码图、不做 A4 排版或对照页、不逐个打开核验，除非用户提出。
+- 上下文或工作记录里已有这批文件的建码结果时，先告诉用户已有结果，确认需要后再新建，避免重复建码。
 
 ## 按场景读取
 
-只加载当前任务需要的说明；组合任务可读取多份。
+不在快速通道里的任务，只加载当前任务需要的说明；组合任务可读取多份。
 
 | 用户想做什么 | 说明 |
 |---|---|
 | 查码、表单记录及后续动态、扫描量、趋势、分布、工作台数据 | [查询与分析](references/query-and-analysis.md) |
 | 确认当前连接的组织和可用功能 | [查询与分析](references/query-and-analysis.md) |
 | 关键词搜索或按系统场景/行业分类查官方模板库；新建普通码、模板，导入通讯录或设备台账、批量建子码 | [建码](references/create-qrcodes.md) |
+| 用分区共用模板（总部下发的标准模板，以前叫组织模板）在某个分区生码 | [用分区共用模板生码](references/create-qrcodes.md#用分区共用模板生码) |
+| 用单码模板建码、把一个码存成单码模板 | [用单码模板建码](references/create-qrcodes.md#用单码模板建码) |
 | 静态文本/网址码、网址跳转或多链接聚合、独立图片/文件码 | [码类型选择](references/create-qrcodes.md#跳转码静态码图片码与文件码) |
 | 产品介绍、宣传展示、图文说明，混排富文本、图片/图集、文件和外链按钮 | [新建展示码](references/create-qrcodes.md#新建图文展示码) |
 | 资料包含本地图片、附件 | [文件上传](references/files.md) |
@@ -69,7 +92,7 @@ metadata:
 - 先用列表摘要筛选，再读确实需要的详情。相互独立的只读查询可同时发出，建议每批 3–5 个；依赖上一步 ID 的调用、写入和轮询按业务顺序执行。
 - 组织与目标已明确时，不重复查完整权限清单；需要诊断某项能力时，auth_get_context 传 operations。工具存在不等于当前凭证或分区有权限。
 - 批量结果已逐项读回字段和永久媒体地址时，不再默认逐码查询完整详情；只对异常项或用户指定的核验对象补查。视觉检查另行抽样，不能声称全部页面已打开。
-- 用户只需码图时直接下载成功回执中的 qrcode_image_url，不先查询标签样式或临时安装二维码库。需要简单打印时使用随包 A4 HTML；已有样式的标签走原生导出。
+- 用户没有要码图时不下载；要码图时直接下载成功回执中的 qrcode_image_url，不先查询标签样式或临时安装二维码库。用户要简单打印时才使用随包 A4 HTML；已有样式的标签走原生导出。
 - 整理资料和必要确认后再生成建码方案，避免在30分钟有效期内长时间等待；过期按建码说明重新校验，结果未知先查原任务。
 
 ## 交付给用户
@@ -81,7 +104,7 @@ metadata:
 
 ## 共同约定
 
-- MCP/API 额度按当前组织主账号的套餐计算，同组织的 OAuth、API key 和 MCP 共用额度。需要查看额度或遇到限额时调用 usage_get，以返回的套餐、limit、used、reserved、remaining 和 reset_at 为准；不按客户端名称猜套餐，也不把套餐查询失败时的免费档兜底当作用户实际套餐。
+- MCP/API 额度按当前组织主账号的套餐计算，同组织的 OAuth、API key 和 MCP 共用额度。需要查看额度或遇到限额时调用 usage_get（默认瘦身连接下未直出时经 `caoliao_read(action="usage_get")` 执行），以返回的套餐、limit、used、reserved、remaining 和 reset_at 为准；不按客户端名称猜套餐，也不把套餐查询失败时的免费档兜底当作用户实际套餐。
 
 - 组织由连接使用的凭证决定（OAuth 授权时选择的组织，或个人 API Key 创建时所在的组织），不靠请求中的 org_id 切换；使用客户端正常授权入口，不索要网页登录 Cookie 或要求用户导出 OAuth token。权限不足按返回说明处理，不通过其他凭证绕过。
 - 客户端使用设备码授权时，引导用户打开客户端提供的验证页面、输入 user_code，并核对应用、组织和权限后自行同意或拒绝；是否采用设备码由客户端决定，不手工拼授权请求或索取 device_code/token。
@@ -89,37 +112,9 @@ metadata:
 - 名称用于沟通，ID 用于调用。同名对象先确认；所有资源 ID 来自查询或创建响应。普通码 qrcode_id、短码 coding、模板母码 template_id、填写表单 form_id 不能混用。
 - MCP 新建码、上传及周期工具使用 `{"request": {...}}`，成功响应为 `{"data": {...}}`；旧浏览工具可能返回 `{code:0,data:...}`，语义分析工具返回 `{data,notes?,next_actions?}`。以实际 schema 和响应为准，不把整个响应当下一步参数。
 - 创建返回 ID、HTTP 成功或任务 succeeded 都不等于所有业务步骤完成。检查 status、errors、逐项结果和截断信息；未知结果保留原 ID、原请求和幂等键，按错误说明恢复。
-- 本地上传以 file_key 串联申请、查询和建码；优先用已有 Node 18+ 的 scripts/upload_file.cjs 或 Python 3.10+ 的 scripts/upload_file.py 原样读取上传凭证并 PUT 文件字节，避免签名 URL 经过 shell 拼接。仅 temporary_available 可引用；无需为了上传安装另一套运行时；两者都没有时使用等价 HTTP 能力，具体步骤见文件上传说明。
+- 本地上传三步完成：`assets_request_upload` 用 files 一次申请，执行返回的上传命令，输出 200 后直接用 file_key 建码；不逐个查询状态，不手抄签名地址。文件多或分散时用随包 scripts/upload_file.py（或 .cjs）的 `--batch`，具体见文件上传说明。
 - 精确数据来自工具，不用记录样本外推总体。读取 notes、范围限制及分页；没有数据与查询失败分别说明。输出仅保留用户任务所需信息，不输出凭证、签名上传信息或无关个人资料。
 
-## 权限速查
+## 权限
 
-凭证分三档：只读、读写、完全。OAuth 在授权页选择，个人 API Key 在创建时选择，两者规则相同；实际生效的是凭证档位和组织最高权限（后台「API Key 管理 → 组织策略」，由超级管理员设置）中较低的一个。档位不够时告诉用户重新授权或新建更高档位的个人 API Key，不换凭证绕过。
-
-| 档位 | 包含的 scope |
-|---|---|
-| 只读 | qrcodes.read、templates.read、records.read、metrics.read |
-| 读写 | 只读的全部，加 qrcodes.write、templates.write、records.write、assets.write |
-| 完全 | 读写的全部，加 content.edit_all、content.delete |
-
-| 操作 | 所需 scope |
-|---|---|
-| 码、子码、分区、工作台和视图的浏览与读取 | qrcodes.read |
-| 指标目录、指标定义和统计查询 | metrics.read |
-| 模板库分类/列表/详情、建码目标、可用模板及模板 schema 查询 | templates.read（也接受 templates.write） |
-| 新建表单、新建模板、明确授权的模板和表单修改 | templates.write |
-| 官方模板准备建码及执行方案 | templates.write + qrcodes.write（两项都需满足） |
-| 普通码、静态码、跳转/聚合码、批量预校验与提交、任务及逐项结果、修改 AI 创建的码和子码 | qrcodes.write |
-| 修改人工创建的内容 | 对应写 scope + content.edit_all（授权时选“完全”档才有），且组织的最高权限是“完全” |
-| 删除码、子码、表单 | qrcodes.write 或 templates.write + content.delete（授权时选“完全”档才有），且组织的最高权限是“完全” |
-| 上传申请与状态 | assets.write |
-| 表单列表、表单详情；标签配置与预览 | templates.read |
-| 记录列表、详情与后续动态；周期查询 | records.read |
-| 标签导出任务的创建与查询 | qrcodes.write |
-| 当前组织与能力发现 | 只需有效凭证，不要求业务 scope |
-
-历史组织 API Key 只能使用存量的读取工具，不能新建、修改、删除或导出标签，调用时返回 credential_type_not_allowed；遇到时告诉用户改用 OAuth 授权或个人 API Key。
-
-高级成员可以通过 OAuth 授权，组织允许时也可以创建个人 API Key；表单与记录查询同时受授权 scope 和当前成员的资源/分区权限限制，不代表可访问整个组织。查询流程与不完整结果的处理见[查询与分析](references/query-and-analysis.md#高级成员的表单与记录查询)。
-
-工具标记为只读不表示无需相应 scope。组织及项目的实际可用范围由服务端检查，查询到对象不代表已获得写权限。
+凭证分只读、读写、完全三档，实际生效的是凭证档位和组织最高权限中较低的一个。正常建码和查询不需要先查权限；遇到权限不足、要修改人工创建的内容或要删除时，再看[权限速查](references/errors.md#权限速查)。档位不够时告诉用户重新授权或新建更高档位的个人 API Key，不换凭证绕过。
